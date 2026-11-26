@@ -8,12 +8,22 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Baloo+Bhaijaan+2:wght@400;600;800&display=swap" rel="stylesheet">
+<link rel="manifest" href="/manifest.json">
+<link rel="icon" type="image/png" href="/icon-192.png">
+<link rel="apple-touch-icon" href="/apple-touch-icon.png">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="دردشة الأصحاب">
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
 <div class="sky" aria-hidden="true"><span></span><span></span><span></span><span></span><span></span></div>
 
 <!-- شاشة الدخول -->
+<section id="loading" class="screen hidden">
+  <div class="loading-box"><div class="logo">🎈</div><div>بندخلك الشات...</div></div>
+</section>
+
 <section id="login" class="screen">
   <div class="login-card">
     <div class="logo">🎈</div>
@@ -45,20 +55,21 @@
       <button class="btn big" type="submit">يلا ندخل 🚀</button>
     </form>
     <p class="hint">متكتبش عنوان البيت أو رقم التليفون في الشات أبداً 🔒</p>
+    <button type="button" class="install-chip hidden" data-install>📲 نزّل الشات كتطبيق</button>
   </div>
 </section>
 
 <!-- الشات -->
 <section id="app" class="screen hidden">
   <aside id="sidebar">
-    <div class="me-card">
+    <button class="me-card" id="meCard" title="الإعدادات">
       <div id="meAvatar" class="av big"></div>
-      <div>
+      <div class="me-text">
         <div id="meName" class="me-name"></div>
         <div id="meInfo" class="me-info"></div>
       </div>
-      <button id="logoutBtn" class="icon-btn small" title="خروج">🚪</button>
-    </div>
+      <span class="gear">⚙️</span>
+    </button>
 
     <button class="room" data-room="lobby">
       <span class="room-ic">🏠</span><span class="room-name">الساحة</span><span class="badge" id="lobbyBadge"></span>
@@ -69,6 +80,10 @@
 
     <h3>الأصحاب</h3>
     <ul id="userList" class="user-list"></ul>
+
+    <button class="room settings-room" id="settingsBtn">
+      <span class="room-ic">⚙️</span><span class="room-name">الإعدادات</span>
+    </button>
   </aside>
 
   <main id="chat">
@@ -85,6 +100,11 @@
       </div>
     </header>
 
+    <div id="permBanner" class="perm-banner hidden">
+      <span>عشان المكالمات تشتغل، اسمح بالمايك والكاميرا مرة واحدة بس</span>
+      <button class="btn small-btn" data-grant>اسمح 🎤📷</button>
+      <button class="x-btn" id="permBannerClose" title="بعدين">✖</button>
+    </div>
     <div id="safety" class="safety">الأهل يقدروا يشوفوا الرسايل الخاصة والمكالمات، عشان نفضل في أمان 💛</div>
     <div id="messages" class="messages"></div>
     <div id="typing" class="typing"></div>
@@ -129,6 +149,62 @@
     <button id="muteBtn" class="round" title="المايك">🎤</button>
     <button id="camBtn" class="round" title="الكاميرا">📷</button>
     <button id="hangBtn" class="round red" title="إنهاء">📵</button>
+  </div>
+</div>
+
+<!-- الإعدادات -->
+<div id="settings" class="overlay hidden">
+  <div class="settings-card">
+    <div class="settings-head">
+      <h2>⚙️ الإعدادات</h2>
+      <button class="x-btn" id="settingsClose" title="قفل">✖</button>
+    </div>
+
+    <div class="set-section profile-row">
+      <div id="setAvatar" class="av big"></div>
+      <div><div id="setName" class="me-name"></div><div id="setInfo" class="me-info"></div></div>
+    </div>
+
+    <div class="set-section">
+      <h4>🎤📷 المايك والكاميرا</h4>
+      <div class="perm-row"><span>المايك</span><span id="micState" class="chip">...</span></div>
+      <div class="perm-row"><span>الكاميرا</span><span id="camState" class="chip">...</span></div>
+      <button class="btn wide" data-grant>اسمح بالمايك والكاميرا</button>
+      <p id="permHelp" class="small-note hidden">
+        المتصفح قافلهم. دوس على علامة القفل 🔒 اللي جنب اللينك فوق، واختار السماح للكاميرا والمايك، وبعدين اعمل تحديث للصفحة.
+      </p>
+      <video id="camPreview" class="cam-preview hidden" autoplay playsinline muted></video>
+    </div>
+
+    <div class="set-section">
+      <h4>📲 التطبيق</h4>
+      <button class="btn wide teal hidden" data-install>نزّل الشات كتطبيق على الجهاز</button>
+      <p id="installNote" class="small-note"></p>
+    </div>
+
+    <div class="set-section">
+      <h4>🔔 الأصوات</h4>
+      <label class="switch-row"><span>صوت لما تيجي رسالة أو مكالمة</span><input type="checkbox" id="soundToggle" checked></label>
+    </div>
+
+    <button class="btn wide red" id="logoutBtn">🚪 تسجيل خروج</button>
+  </div>
+</div>
+
+<div id="confirmLogout" class="overlay hidden">
+  <div class="incoming-card">
+    <div class="in-text">متأكد إنك عايز تخرج؟</div>
+    <div class="in-btns">
+      <button class="btn red" id="logoutYes">أيوه، اخرج</button>
+      <button class="btn" id="logoutNo">لا، خليني</button>
+    </div>
+  </div>
+</div>
+
+<div id="replacedBox" class="overlay hidden">
+  <div class="incoming-card">
+    <div class="in-text">الشات اتفتح في صفحة أو جهاز تاني</div>
+    <button class="btn" id="takeBackBtn">افتحه هنا</button>
   </div>
 </div>
 

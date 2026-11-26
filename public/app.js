@@ -1,5 +1,5 @@
 // دردشة الأصحاب: كود الواجهة
-const socket = io({ autoConnect: false });
+const socket = io({ autoConnect: false, reconnectionDelayMax: 3000 });
 const $ = s => document.querySelector(s);
 const el = (tag, cls, text) => {
   const e = document.createElement(tag);
@@ -31,7 +31,8 @@ const STICKERS = [
 const S = {
   me: null, joinData: null, users: new Map(), convos: new Map(),
   lobby: [], lobbyUnread: 0, active: 'lobby', ice: [], maxFileMb: 5,
-  admin: null, call: null, audio: null
+  admin: null, call: null, audio: null, replaced: false,
+  sound: load('kc-sound') !== false
 };
 
 // ---------- أدوات صغيرة ----------
@@ -61,6 +62,7 @@ function ctx() {
   return S.audio;
 }
 function beep(freq = 880, dur = 0.12, vol = 0.08) {
+  if (!S.sound) return;
   const a = ctx(); if (!a) return;
   const o = a.createOscillator(), g = a.createGain();
   o.type = 'sine'; o.frequency.value = freq; g.gain.value = vol;
@@ -95,6 +97,26 @@ function renderAvatarPick() {
   renderAvatarPick();
 })();
 
+function showLogin(err) {
+  $('#loading').classList.add('hidden');
+  $('#app').classList.add('hidden');
+  $('#login').classList.remove('hidden');
+  if (err) $('#loginError').textContent = err;
+}
+
+function doJoin(data, onDone) {
+  if (!socket.connected) socket.connect();
+  socket.emit('join', { ...data, token: load('kc-token') }, res => {
+    if (res.ok) {
+      S.joinData = data;
+      store('kc-profile', data);
+      store('kc-token', res.token);
+      start(res);
+    }
+    onDone && onDone(res);
+  });
+}
+
 $('#loginForm').addEventListener('submit', e => {
   e.preventDefault();
   ctx();
@@ -103,32 +125,61 @@ $('#loginForm').addEventListener('submit', e => {
     age: $('#age').value, city: $('#city').value.trim(), avatar: chosenAvatar
   };
   $('#loginError').textContent = '';
-  if (!socket.connected) socket.connect();
-  socket.emit('join', data, res => {
-    if (!res.ok) { $('#loginError').textContent = res.error; return; }
-    S.joinData = data;
-    store('kc-profile', data);
-    start(res);
-  });
+  doJoin(data, res => { if (!res.ok) $('#loginError').textContent = res.error; });
 });
 
-socket.on('connect_error', () => { $('#loginError').textContent = 'مش قادرين نوصل للسيرفر، جرب تاني'; });
+// لو دخل قبل كده على الجهاز ده بندخله على طول من غير ما يكتب حاجة
+(function autoLogin() {
+  const saved = load('kc-profile');
+  if (!saved || !load('kc-token')) return;
+  $('#login').classList.add('hidden');
+  $('#loading').classList.remove('hidden');
+  const fail = setTimeout(() => showLogin('السيرفر بيصحى، استنى ثواني ودوس دخول تاني'), 45000);
+  doJoin(saved, res => {
+    clearTimeout(fail);
+    if (!res.ok) { store('kc-token', null); showLogin(res.error); }
+  });
+})();
+
+socket.on('connect_error', () => {
+  if (!$('#login').classList.contains('hidden')) $('#loginError').textContent = 'بنحاول نوصل للسيرفر... ⏳';
+});
 
 // لو النت فصل ورجع بندخل تاني لوحدنا
-socket.on('disconnect', () => { if (S.me) toast('النت فصل... بنحاول نرجع 🔄'); });
+socket.on('disconnect', reason => {
+  if (S.me && !S.replaced && reason !== 'io client disconnect') toast('النت فصل... بنحاول نرجع 🔄');
+  if (reason === 'io server disconnect' && S.me && !S.replaced) setTimeout(() => socket.connect(), 1500);
+});
 socket.on('connect', () => {
-  if (!S.me || !S.joinData) return;
-  socket.emit('join', S.joinData, res => {
-    if (res.ok) { start(res, true); toast('رجعنا تاني 🎉'); }
-    else toast(res.error);
+  if (!S.me || !S.joinData || S.replaced) return;
+  socket.emit('join', { ...S.joinData, token: load('kc-token') }, res => {
+    if (res.ok) { store('kc-token', res.token); start(res, true); }
+    else { store('kc-token', null); S.me = null; showLogin(res.error); }
   });
 });
+document.addEventListener('visibilitychange', () => {
+  if (!document.hidden && S.me && !S.replaced && !socket.connected) socket.connect();
+});
+socket.on('replaced', () => {
+  S.replaced = true;
+  if (S.call) endCall(false);
+  $('#replacedBox').classList.remove('hidden');
+});
+$('#takeBackBtn').onclick = () => {
+  S.replaced = false;
+  $('#replacedBox').classList.add('hidden');
+  socket.connect();
+};
+
+// بنكلم السيرفر كل كام دقيقة عشان Render ميناموش واحنا فاتحين
+setInterval(() => { if (S.me) fetch('/health', { cache: 'no-store' }).catch(() => {}); }, 4 * 60 * 1000);
 
 function start(res, again) {
   S.me = res.me; S.ice = res.iceServers; S.maxFileMb = res.maxFileMb;
   S.users = new Map(res.users.map(u => [lc(u.name), u]));
   S.lobby = res.lobby;
   $('#login').classList.add('hidden');
+  $('#loading').classList.add('hidden');
   $('#app').classList.remove('hidden');
   $('#meAvatar').textContent = S.me.avatar;
   $('#meAvatar').style.background = S.me.color;
@@ -139,13 +190,121 @@ function start(res, again) {
   renderSidebar();
   if (!again) openRoom('lobby', false);
   else { S.convos.forEach(c => { c.loaded = false; }); openRoom(S.active, false); }
+  refreshPerms();
 }
 
-$('#logoutBtn').onclick = () => {
+// ---------- الإعدادات ----------
+function openSettings() {
+  $('#setAvatar').textContent = S.me.avatar;
+  $('#setAvatar').style.background = S.me.color;
+  $('#setName').textContent = S.me.name;
+  $('#setInfo').textContent = $('#meInfo').textContent;
+  $('#soundToggle').checked = S.sound;
+  updateInstallUI();
+  refreshPerms();
+  $('#settings').classList.remove('hidden');
+}
+function closeSettings() {
+  stopPreview();
+  $('#settings').classList.add('hidden');
+}
+$('#meCard').onclick = openSettings;
+$('#settingsBtn').onclick = openSettings;
+$('#settingsClose').onclick = closeSettings;
+$('#settings').addEventListener('click', e => { if (e.target.id === 'settings') closeSettings(); });
+$('#soundToggle').onchange = e => { S.sound = e.target.checked; store('kc-sound', S.sound); if (S.sound) ding(); };
+
+$('#logoutBtn').onclick = () => $('#confirmLogout').classList.remove('hidden');
+$('#logoutNo').onclick = () => $('#confirmLogout').classList.add('hidden');
+$('#logoutYes').onclick = () => {
+  if (S.call) endCall(true);
+  socket.emit('logout');
+  store('kc-token', null);
   S.joinData = null; S.me = null;
-  socket.disconnect();
-  location.reload();
+  setTimeout(() => location.reload(), 300);
 };
+
+// صلاحيات المايك والكاميرا
+const STATE_TEXT = { granted: ['مسموح ✅', 'ok'], denied: ['مقفول ❌', 'no'], prompt: ['لسه 🙋', 'ask'], unknown: ['لسه 🙋', 'ask'] };
+async function permState(name) {
+  try { return (await navigator.permissions.query({ name })).state; } catch (e) { return 'unknown'; }
+}
+function setChip(sel, st) {
+  const [t, c] = STATE_TEXT[st] || STATE_TEXT.unknown;
+  const x = $(sel); x.textContent = t; x.className = 'chip ' + c;
+}
+async function refreshPerms() {
+  const [m, c] = await Promise.all([permState('microphone'), permState('camera')]);
+  setChip('#micState', m); setChip('#camState', c);
+  $('#permHelp').classList.toggle('hidden', !(m === 'denied' || c === 'denied'));
+  const need = m !== 'granted' || c !== 'granted';
+  $('#permBanner').classList.toggle('hidden', !(S.me && need && !load('kc-perm-later')));
+  return { m, c };
+}
+['microphone', 'camera'].forEach(n => {
+  try { navigator.permissions.query({ name: n }).then(r => { r.onchange = refreshPerms; }); } catch (e) {}
+});
+let previewStream = null;
+function stopPreview() {
+  if (previewStream) previewStream.getTracks().forEach(t => t.stop());
+  previewStream = null;
+  $('#camPreview').srcObject = null; $('#camPreview').classList.add('hidden');
+}
+async function grantMedia() {
+  ctx();
+  if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+    return toast('المتصفح ده مش بيدعم المكالمات، جرب كروم');
+  }
+  let st = null;
+  try { st = await navigator.mediaDevices.getUserMedia({ audio: true, video: true }); }
+  catch (e) {
+    if (e.name === 'NotFoundError' || e.name === 'OverconstrainedError') {
+      try { st = await navigator.mediaDevices.getUserMedia({ audio: true }); toast('مفيش كاميرا على الجهاز ده، المايك بس شغال 🎤'); }
+      catch (e2) {}
+    }
+  }
+  if (!st) {
+    toast('المتصفح رفض. شوف الطريقة اللي في الإعدادات 🔒');
+    await refreshPerms();
+    if ($('#settings').classList.contains('hidden')) openSettings();
+    return;
+  }
+  stopPreview();
+  if (!$('#settings').classList.contains('hidden') && st.getVideoTracks().length) {
+    previewStream = st;
+    $('#camPreview').srcObject = st; $('#camPreview').classList.remove('hidden');
+    setTimeout(stopPreview, 4000);
+  } else st.getTracks().forEach(t => t.stop());
+  if (st.getVideoTracks().length) toast('تمام! المايك والكاميرا شغالين ✅');
+  refreshPerms();
+}
+document.querySelectorAll('[data-grant]').forEach(b => b.onclick = grantMedia);
+$('#permBannerClose').onclick = () => { store('kc-perm-later', true); $('#permBanner').classList.add('hidden'); };
+
+// تنزيل الشات كتطبيق
+let installPrompt = null;
+const isStandalone = () => matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
+const isIOS = /iphone|ipad|ipod/i.test(navigator.userAgent);
+function updateInstallUI() {
+  document.querySelectorAll('[data-install]').forEach(b => b.classList.toggle('hidden', !installPrompt || isStandalone()));
+  let note = '';
+  if (isStandalone()) note = 'إنت فاتح التطبيق بالفعل ✅';
+  else if (installPrompt) note = 'هيظهر على الشاشة زي أي برنامج، ويفتح من غير كروم.';
+  else if (isIOS) note = 'على الآيفون والآيباد: افتح الموقع من Safari، دوس على زرار المشاركة ⬆️ واختار "إضافة إلى الشاشة الرئيسية".';
+  else note = 'لو الزرار مش ظاهر: افتح قائمة كروم (⋮) واختار تثبيت التطبيق، وعلى الموبايل اختار الإضافة للشاشة الرئيسية.';
+  $('#installNote').textContent = note;
+}
+window.addEventListener('beforeinstallprompt', e => { e.preventDefault(); installPrompt = e; updateInstallUI(); });
+window.addEventListener('appinstalled', () => { installPrompt = null; updateInstallUI(); toast('التطبيق اتنزل 🎉'); });
+document.querySelectorAll('[data-install]').forEach(b => b.onclick = async () => {
+  if (!installPrompt) return;
+  installPrompt.prompt();
+  await installPrompt.userChoice.catch(() => {});
+  installPrompt = null; updateInstallUI();
+});
+if ('serviceWorker' in navigator) {
+  window.addEventListener('load', () => navigator.serviceWorker.register('/sw.js').catch(() => {}));
+}
 
 // ---------- القائمة الجانبية ----------
 function convo(name) {
@@ -155,7 +314,7 @@ function convo(name) {
 }
 
 function renderSidebar() {
-  document.querySelectorAll('.room').forEach(b => b.classList.toggle('active', b.dataset.room === S.active));
+  document.querySelectorAll('.room[data-room]').forEach(b => b.classList.toggle('active', b.dataset.room === S.active));
   const lb = $('#lobbyBadge');
   lb.textContent = S.lobbyUnread; lb.classList.toggle('show', S.lobbyUnread > 0);
 
@@ -193,7 +352,7 @@ function renderSidebar() {
   document.title = (total ? `(${total}) ` : '') + 'دردشة الأصحاب';
 }
 
-document.querySelectorAll('.room').forEach(b => b.onclick = () => openRoom(b.dataset.room));
+document.querySelectorAll('.room[data-room]').forEach(b => b.onclick = () => openRoom(b.dataset.room));
 $('#backBtn').onclick = () => $('#app').classList.remove('show-chat');
 
 function openPm(name) { openRoom('pm:' + lc(name)); convo(name); }
@@ -453,6 +612,7 @@ socket.on('user:leave', ({ name }) => {
 });
 socket.on('kicked', () => {
   S.joinData = null; S.me = null;
+  store('kc-token', null);
   $('#kickedBox').classList.remove('hidden');
 });
 
@@ -460,7 +620,16 @@ socket.on('kicked', () => {
 const rid = () => Math.random().toString(36).slice(2, 10);
 
 async function getMedia(kind) {
-  return navigator.mediaDevices.getUserMedia({ audio: true, video: kind === 'video' ? { facingMode: 'user' } : false });
+  try {
+    return await navigator.mediaDevices.getUserMedia({ audio: true, video: kind === 'video' ? { facingMode: 'user' } : false });
+  } catch (e) {
+    if (kind === 'video' && (e.name === 'NotFoundError' || e.name === 'OverconstrainedError')) {
+      toast('مفيش كاميرا، هنكمل صوت بس 🎤');
+      return navigator.mediaDevices.getUserMedia({ audio: true });
+    }
+    setTimeout(openSettings, 800);
+    throw e;
+  }
 }
 
 function showCall(text) {
