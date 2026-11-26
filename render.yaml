@@ -1,0 +1,15 @@
+services:
+  - type: web
+    name: kids-family-chat
+    runtime: node
+    plan: free
+    buildCommand: npm install
+    startCommand: npm start
+    healthCheckPath: /health
+    envVars:
+      - key: GROUP_CODE
+        sync: false
+      - key: PARENT_CODE
+        sync: false
+      - key: MAX_FILE_MB
+        value: "5"
