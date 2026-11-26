@@ -1,0 +1,144 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#7c5cff">
+<title>دردشة الأصحاب</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Baloo+Bhaijaan+2:wght@400;600;800&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div class="sky" aria-hidden="true"><span></span><span></span><span></span><span></span><span></span></div>
+
+<!-- شاشة الدخول -->
+<section id="login" class="screen">
+  <div class="login-card">
+    <div class="logo">🎈</div>
+    <h1>دردشة الأصحاب</h1>
+    <p class="sub">مكان حلو نتكلم فيه مع العيلة والأصحاب</p>
+    <form id="loginForm" autocomplete="off">
+      <label>كود المجموعة
+        <input id="code" type="password" required placeholder="اسأل بابا أو ماما">
+      </label>
+      <label>اسمك في الشات
+        <input id="name" maxlength="20" required placeholder="مثلا: سوبر ياسين">
+      </label>
+      <div class="row">
+        <label>سنك
+          <select id="age">
+            <option value="6">6 سنين</option><option value="7">7 سنين</option>
+            <option value="8" selected>8 سنين</option><option value="9">9 سنين</option>
+            <option value="10">10 سنين</option><option value="11">11 سنة</option>
+            <option value="12">12 سنة</option>
+          </select>
+        </label>
+        <label>مدينتك
+          <input id="city" maxlength="30" placeholder="المدينة بس">
+        </label>
+      </div>
+      <div class="label">اختار صورتك</div>
+      <div id="avatarPick" class="avatar-pick"></div>
+      <div id="loginError" class="error" role="alert"></div>
+      <button class="btn big" type="submit">يلا ندخل 🚀</button>
+    </form>
+    <p class="hint">متكتبش عنوان البيت أو رقم التليفون في الشات أبداً 🔒</p>
+  </div>
+</section>
+
+<!-- الشات -->
+<section id="app" class="screen hidden">
+  <aside id="sidebar">
+    <div class="me-card">
+      <div id="meAvatar" class="av big"></div>
+      <div>
+        <div id="meName" class="me-name"></div>
+        <div id="meInfo" class="me-info"></div>
+      </div>
+      <button id="logoutBtn" class="icon-btn small" title="خروج">🚪</button>
+    </div>
+
+    <button class="room" data-room="lobby">
+      <span class="room-ic">🏠</span><span class="room-name">الساحة</span><span class="badge" id="lobbyBadge"></span>
+    </button>
+    <button class="room hidden" data-room="admin" id="adminRoomBtn">
+      <span class="room-ic">👀</span><span class="room-name">متابعة الأهل</span>
+    </button>
+
+    <h3>الأصحاب</h3>
+    <ul id="userList" class="user-list"></ul>
+  </aside>
+
+  <main id="chat">
+    <header id="chatHeader">
+      <button id="backBtn" class="icon-btn" title="رجوع">➡️</button>
+      <div id="chatAvatar" class="av"></div>
+      <div class="chat-title">
+        <div id="chatName"></div>
+        <div id="chatSub"></div>
+      </div>
+      <div class="call-btns" id="callBtns">
+        <button id="audioCallBtn" class="icon-btn call" title="مكالمة صوت">📞</button>
+        <button id="videoCallBtn" class="icon-btn call" title="مكالمة فيديو">🎥</button>
+      </div>
+    </header>
+
+    <div id="safety" class="safety">الأهل يقدروا يشوفوا الرسايل الخاصة والمكالمات، عشان نفضل في أمان 💛</div>
+    <div id="messages" class="messages"></div>
+    <div id="typing" class="typing"></div>
+
+    <div id="emojiPanel" class="panel hidden"></div>
+    <div id="stickerPanel" class="panel stickers hidden"></div>
+
+    <form id="composer">
+      <button type="button" id="emojiBtn" class="icon-btn" title="إيموجي">😊</button>
+      <button type="button" id="stickerBtn" class="icon-btn" title="ملصقات">🧸</button>
+      <button type="button" id="attachBtn" class="icon-btn" title="صورة أو ملف">📎</button>
+      <input id="fileInput" type="file" hidden
+        accept="image/png,image/jpeg,image/gif,image/webp,.pdf,.txt,.doc,.docx,.ppt,.pptx,.xls,.xlsx,.mp3,.wav,.m4a,.mp4,.webm">
+      <input id="msgInput" maxlength="500" placeholder="اكتب رسالة..." autocomplete="off">
+      <button type="submit" class="btn send" title="ابعت">➤</button>
+    </form>
+  </main>
+</section>
+
+<!-- مكالمة واردة -->
+<div id="incoming" class="overlay hidden">
+  <div class="incoming-card">
+    <div id="inAvatar" class="av huge ring"></div>
+    <div id="inText" class="in-text"></div>
+    <div class="in-btns">
+      <button id="acceptBtn" class="round green" title="رد">📞</button>
+      <button id="rejectBtn" class="round red" title="رفض">✖</button>
+    </div>
+  </div>
+</div>
+
+<!-- المكالمة -->
+<div id="callModal" class="overlay call-overlay hidden">
+  <div class="call-stage">
+    <video id="remoteVideo" autoplay playsinline></video>
+    <audio id="remoteAudio" autoplay></audio>
+    <div id="callAvatar" class="av huge"></div>
+    <div id="callStatus" class="call-status"></div>
+    <video id="localVideo" autoplay playsinline muted></video>
+  </div>
+  <div class="call-controls">
+    <button id="muteBtn" class="round" title="المايك">🎤</button>
+    <button id="camBtn" class="round" title="الكاميرا">📷</button>
+    <button id="hangBtn" class="round red" title="إنهاء">📵</button>
+  </div>
+</div>
+
+<div id="lightbox" class="overlay hidden"><img id="lightboxImg" alt=""></div>
+<div id="kickedBox" class="overlay hidden">
+  <div class="incoming-card"><div class="in-text">الأهل طلعوك من الشات 🙁<br>كلمهم عشان ترجع</div></div>
+</div>
+<div id="toast" class="toast"></div>
+
+<script src="/socket.io/socket.io.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
