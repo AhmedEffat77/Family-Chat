@@ -27,11 +27,20 @@ const BAD_RE = BAD_WORDS.length
   : null;
 
 const app = express();
-app.use(express.static(path.join(__dirname, 'public')));
+app.use(express.static(path.join(__dirname, 'public'), {
+  setHeaders: (res, file) => {
+    // ملف sw.js لازم يتقري جديد كل مرة عشان التحديثات توصل للتطبيق
+    if (file.endsWith('sw.js') || file.endsWith('.html')) res.setHeader('Cache-Control', 'no-cache');
+  }
+}));
 app.get('/health', (req, res) => res.send('ok'));
 
 const server = http.createServer(app);
-const io = new Server(server, { maxHttpBufferSize: Math.ceil(MAX_FILE * 1.4) + 200000 });
+const io = new Server(server, {
+  maxHttpBufferSize: Math.ceil(MAX_FILE * 1.4) + 200000,
+  pingInterval: 20000,
+  pingTimeout: 30000
+});
 
 function iceServers() {
   const list = [{ urls: ['stun:stun.l.google.com:19302', 'stun:stun1.l.google.com:19302'] }];
@@ -52,6 +61,9 @@ const banned = new Set();
 const lobby = [];
 const pms = new Map();     // "a|b" -> { a, b, msgs }
 const callLog = [];
+const sessions = new Map(); // token -> lowercase name
+const leaveTimers = new Map(); // lowercase name -> timer
+const LEAVE_GRACE = 15000;  // لو رجع خلال 15 ثانية محدش يحس إنه خرج
 
 const lc = s => String(s || '').toLowerCase();
 const pmKey = (a, b) => [lc(a), lc(b)].sort().join('|');
@@ -92,10 +104,14 @@ function buildMsg(user, p) {
   return { msg };
 }
 
+// رسايل الدخول والخروج بتظهر للموجودين بس ومش بتتحفظ
 function systemMsg(text) {
-  const m = { id: rid(), kind: 'system', text, at: Date.now() };
-  push(lobby, m);
-  io.to('lobby').emit('lobby:msg', m);
+  io.to('lobby').emit('lobby:msg', { id: rid(), kind: 'system', text, at: Date.now() });
+}
+
+function announceLeave(user) {
+  io.emit('user:leave', { name: user.name });
+  systemMsg(`${user.avatar} ${user.name} خرج`);
 }
 
 io.on('connection', socket => {
@@ -117,7 +133,16 @@ io.on('connection', socket => {
     if (!/^[\p{L}\p{N} _.-]+$/u.test(name)) return cb({ ok: false, error: 'الاسم يكون حروف وأرقام بس' });
     if (clean(name) !== name) return cb({ ok: false, error: 'اختار اسم أحلى من كده 🙂' });
     if (banned.has(lc(name))) return cb({ ok: false, error: 'الاسم ده ممنوع يدخل، كلم الأهل' });
-    if (byName.has(lc(name))) return cb({ ok: false, error: 'الاسم ده حد تاني داخل بيه دلوقتي' });
+    const ownsName = d.token && sessions.get(String(d.token)) === lc(name);
+    if (byName.has(lc(name))) {
+      if (!ownsName) return cb({ ok: false, error: 'الاسم ده حد تاني داخل بيه دلوقتي' });
+      // نفس الشخص فتح من تاني (ريفرش أو النت رجع): نقفل القديم من غير ما نعلن خروج
+      const old = io.sockets.sockets.get(byName.get(lc(name)));
+      if (old) { old.data.replaced = true; old.emit('replaced'); old.disconnect(true); }
+      byName.delete(lc(name));
+    }
+    const quiet = ownsName;
+    if (leaveTimers.has(lc(name))) { clearTimeout(leaveTimers.get(lc(name))); leaveTimers.delete(lc(name)); }
 
     let age = null;
     if (role === 'kid') {
@@ -125,11 +150,14 @@ io.on('connection', socket => {
       if (!(age >= 5 && age <= 13)) return cb({ ok: false, error: 'اختار سنك' });
     }
     const city = clean(String(d.city || '').trim().slice(0, 30));
-    const avatar = role === 'parent' ? '👨‍👩‍👧' : (AVATARS.includes(d.avatar) ? d.avatar : AVATARS[0]);
+    const avatar = role === 'parent' ? '🦉' : (AVATARS.includes(d.avatar) ? d.avatar : AVATARS[0]);
     const color = COLORS[Math.floor(Math.random() * COLORS.length)];
     const user = { name, age, city, avatar, color, role };
 
+    const token = ownsName ? String(d.token) : rid() + rid();
+    sessions.set(token, lc(name));
     socket.data.user = user;
+    socket.data.token = token;
     online.set(socket.id, user);
     byName.set(lc(name), socket.id);
     known.set(lc(name), name);
@@ -137,11 +165,11 @@ io.on('connection', socket => {
     if (role === 'parent') socket.join('parents');
 
     cb({
-      ok: true, me: user, users: [...online.values()], lobby,
+      ok: true, me: user, token, users: [...online.values()], lobby,
       iceServers: iceServers(), maxFileMb: MAX_FILE_MB
     });
     socket.broadcast.emit('user:join', user);
-    systemMsg(`${avatar} ${name} دخل الشات`);
+    if (!quiet) systemMsg(`${avatar} ${name} دخل الشات`);
   });
 
   socket.on('lobby:send', (p, cb) => {
@@ -235,13 +263,27 @@ io.on('connection', socket => {
   });
   ['call:invite', 'call:accept', 'call:reject', 'call:busy', 'call:signal', 'call:end'].forEach(relay);
 
+  socket.on('logout', () => {
+    if (!me()) return;
+    sessions.delete(socket.data.token);
+    socket.data.loggedOut = true;
+    socket.disconnect(true);
+  });
+
   socket.on('disconnect', () => {
     const u = me();
     if (!u) return;
     online.delete(socket.id);
+    if (socket.data.replaced) return;
     if (byName.get(lc(u.name)) === socket.id) byName.delete(lc(u.name));
-    io.emit('user:leave', { name: u.name });
-    systemMsg(`${u.avatar} ${u.name} خرج`);
+    if (banned.has(lc(u.name))) return io.emit('user:leave', { name: u.name });
+    if (socket.data.loggedOut) return announceLeave(u);
+    const k = lc(u.name);
+    clearTimeout(leaveTimers.get(k));
+    leaveTimers.set(k, setTimeout(() => {
+      leaveTimers.delete(k);
+      if (!byName.has(k)) announceLeave(u);
+    }, LEAVE_GRACE));
   });
 });
 
